@@ -1,0 +1,41 @@
+name: Wisberg 9kg second chance
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+  push:
+    paths:
+      - 'wisberg.py'
+      - '.github/workflows/wisberg.yml'
+permissions:
+  contents: write
+concurrency:
+  group: wisberg-monitor
+  cancel-in-progress: false
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - run: pip install beautifulsoup4
+      - name: Monitor
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python wisberg.py
+      - name: Persist alert history
+        if: always()
+        run: |
+          if [ -f wisberg-seen.json ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add wisberg-seen.json
+            if ! git diff --cached --quiet; then
+              git commit -m "Update Wisberg alert history"
+              git pull --rebase origin main
+              git push origin HEAD:main
+            fi
+          fi
