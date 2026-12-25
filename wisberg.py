@@ -4,9 +4,19 @@ URL = "https://www.coolblue.be/fr/machines-a-laver/capacite-de-lavage-de-9-kg/me
 STATE = pathlib.Path("wisberg-seen.json")
 def fetch(url):
     with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent":"Mozilla/5.0","Accept-Language":"fr-BE,fr;q=0.9"}), timeout=25) as r:
-        return BeautifulSoup(r.read(), "html.parser")
+        body=r.read()
+        print(f"HTTP {r.status} — {len(body)} octets — {url}")
+        return BeautifulSoup(body, "html.parser")
 def prices(text):
     return [float(x.replace(" ","").replace("\u202f","").replace(",",".")) for x in re.findall(r"(?:€\s*)?(\d{2,4}(?:[,.]\d{2})?)\s*(?:€|,-|,–)", text)]
+def current_prices(soup):
+    nodes=soup.select('[itemprop="price"], [data-testid="sales-price"], .sales-price__current')
+    values=set()
+    for node in nodes:
+        raw=node.get("content")
+        if raw and re.fullmatch(r"\d+(?:[.,]\d+)?",raw): values.add(float(raw.replace(",",".")))
+        else: values.update(prices(node.get_text(" ",strip=True)))
+    return values
 def links(soup, base, pattern):
     return {urllib.parse.urljoin(base,a["href"]) for a in soup.select("a[href]") if re.search(pattern,a["href"]) and urllib.parse.urlparse(urllib.parse.urljoin(base,a["href"])).hostname=="www.coolblue.be"}
 def send(message):
@@ -23,7 +33,10 @@ if not products: raise RuntimeError("No Wisberg product links found; inspect lis
 for product in sorted(products):
     page=fetch(product)
     title=page.h1.get_text(" ",strip=True) if page.h1 else ""
-    if not re.search("wisberg",title,re.I): continue
+    if not re.search("wisberg",title,re.I):
+        print("WARNING: unexpected product title",repr(title),product)
+        continue
+    print(title,"— prix neuf candidats:",sorted(current_prices(page)) or "non détecté")
     offers=links(page,product,r"/fr/(?:produit-deuxieme-chance/\d+|deuxieme-chance-produit/\d+/\d+)")
     # Also detect offer paths embedded in page JSON, as in the existing Dyson tracker.
     for path in re.findall(r"/fr/(?:produit-deuxieme-chance/\d+|deuxieme-chance-produit/\d+/\d+)", str(page).replace("\\/","/")):
@@ -32,22 +45,21 @@ for product in sorted(products):
     for offer in sorted(offers):
         detail=fetch(offer)
         # Only accept a single unambiguous price from explicit current-price markup.
-        nodes=detail.select('[itemprop="price"], [data-testid="sales-price"], .sales-price__current')
-        values=set()
-        for node in nodes:
-            raw=node.get("content")
-            if raw and re.fullmatch(r"\d+(?:[.,]\d+)?",raw): values.add(float(raw.replace(",",".")))
-            else: values.update(prices(node.get_text(" ",strip=True)))
+        values=current_prices(detail)
         print("Offer",offer,"current price candidates",sorted(values))
         if len(values)!=1:
             print("WARNING: ambiguous or missing offer price; no alert sent")
             continue
         price=next(iter(values))
-        if price>325 or price<=0: continue
-        if not any(re.search(r"ajouter au panier|dans le panier|commander",b.get_text(" ",strip=True),re.I) and not b.has_attr("disabled") and b.get("aria-disabled")!="true" for b in detail.select("button")): continue
+        available=any(re.search(r"ajouter au panier|dans le panier|commander",b.get_text(" ",strip=True),re.I) and not b.has_attr("disabled") and b.get("aria-disabled")!="true" for b in detail.select("button"))
+        print("Bouton achat détecté:",available,"— seuil 325 EUR:",0<price<=325)
+        if price>325 or price<=0 or not available: continue
         key=re.sub(r"[?#].*","",offer)+":"+str(price)
-        if key in seen: continue
+        if key in seen:
+            print("Déjà notifié")
+            continue
         send(f"🧺 Wisberg 9 kg — Deuxième Chance\n{title}\n{price:.2f} €\n{offer}")
+        print("Telegram envoyé")
         seen.add(key)
         STATE.write_text(json.dumps(sorted(seen)))
 print("Check complete")
