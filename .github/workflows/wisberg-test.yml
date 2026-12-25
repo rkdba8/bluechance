@@ -1,0 +1,18 @@
+name: Wisberg connectivity test
+on:
+  push:
+    paths:
+      - '.github/workflows/wisberg-test.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check Coolblue HTTP response
+        run: |
+          curl --silent --show-error --location --max-time 25 --output /tmp/coolblue.html --write-out 'HTTP %{http_code}\n' 'https://www.coolblue.be/fr/machines-a-laver/capacite-de-lavage-de-9-kg/merk:wisberg?trier=prix-les-moins-chers'
+          wc -c /tmp/coolblue.html
+          grep -oi 'deuxi.me chance' /tmp/coolblue.html | wc -l || true
