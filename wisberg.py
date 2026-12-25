@@ -73,7 +73,7 @@ for product in sorted(products):
             print("WARNING: ambiguous or missing offer price; no alert sent")
             continue
         price=next(iter(values))
-        available=any(re.search(r"ajouter au panier|dans le panier|commander",b.get_text(" ",strip=True),re.I) and not b.has_attr("disabled") and b.get("aria-disabled")!="true" for b in detail.select("button"))
+        available=any(re.search(r"ajouter au panier|dans le panier|dans mon panier|commander",b.get_text(" ",strip=True),re.I) and not b.has_attr("disabled") and b.get("aria-disabled")!="true" for b in detail.select("button"))
         print("Bouton achat détecté:",available,"— seuil 325 EUR:",0<price<=325)
         if price>325 or price<=0 or not available: continue
         key=re.sub(r"[?#].*","",offer)+":"+str(price)
