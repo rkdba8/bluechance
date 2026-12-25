@@ -1,0 +1,47 @@
+import os, re, json, pathlib, urllib.request, urllib.parse
+from bs4 import BeautifulSoup
+URL = "https://www.coolblue.be/fr/machines-a-laver/capacite-de-lavage-de-9-kg/merk:wisberg?trier=prix-les-moins-chers"
+STATE = pathlib.Path("wisberg-seen.json")
+def fetch(url):
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent":"Mozilla/5.0","Accept-Language":"fr-BE,fr;q=0.9"}), timeout=25) as r:
+        return BeautifulSoup(r.read(), "html.parser")
+def prices(text):
+    return [float(x.replace(" ","").replace("\u202f","").replace(",",".")) for x in re.findall(r"(?:€\s*)?(\d{2,4}(?:[,.]\d{2})?)\s*(?:€|,-|,–)", text)]
+def links(soup, base, pattern):
+    return {urllib.parse.urljoin(base,a["href"]) for a in soup.select("a[href]") if re.search(pattern,a["href"]) and urllib.parse.urlparse(urllib.parse.urljoin(base,a["href"])).hostname=="www.coolblue.be"}
+def send(message):
+    token=os.environ["TELEGRAM_TOKEN"]
+    data=json.dumps({"chat_id":os.environ["TELEGRAM_CHAT_ID"],"text":message}).encode()
+    with urllib.request.urlopen(urllib.request.Request("https://api.telegram.org/bot"+token+"/sendMessage",data=data,headers={"Content-Type":"application/json"}),timeout=15) as r:
+        if not json.load(r).get("ok"): raise RuntimeError("Telegram rejected message")
+seen=set(json.loads(STATE.read_text())) if STATE.exists() else set()
+listing=fetch(URL)
+products=links(listing,URL,r"/fr/produit/\d+/[^?#]*wisberg")
+print("Wisberg product links:",len(products))
+if not products: raise RuntimeError("No Wisberg product links found; inspect listing structure")
+for product in sorted(products):
+    page=fetch(product)
+    title=page.h1.get_text(" ",strip=True) if page.h1 else ""
+    if not re.search("wisberg",title,re.I): continue
+    offers=links(page,product,r"/fr/(?:produit-deuxieme-chance/\d+|deuxieme-chance-produit/\d+/\d+)")
+    print(title,"second chance links:",len(offers))
+    for offer in sorted(offers):
+        detail=fetch(offer)
+        # Only accept a single unambiguous price from explicit current-price markup.
+        nodes=detail.select('[itemprop="price"], [data-testid="sales-price"], .sales-price__current')
+        values=set()
+        for node in nodes:
+            raw=node.get("content")
+            if raw and re.fullmatch(r"\d+(?:[.,]\d+)?",raw): values.add(float(raw.replace(",",".")))
+            else: values.update(prices(node.get_text(" ",strip=True)))
+        print("Offer",offer,"current price candidates",sorted(values))
+        if len(values)!=1: continue
+        price=next(iter(values))
+        if price>325 or price<=0: continue
+        if not any(re.search(r"ajouter au panier|dans le panier|commander",b.get_text(" ",strip=True),re.I) and not b.has_attr("disabled") and b.get("aria-disabled")!="true" for b in detail.select("button")): continue
+        key=re.sub(r"[?#].*","",offer)+":"+str(price)
+        if key in seen: continue
+        send(f"🧺 Wisberg 9 kg — Deuxième Chance\n{title}\n{price:.2f} €\n{offer}")
+        seen.add(key)
+        STATE.write_text(json.dumps(sorted(seen)))
+print("Check complete")
