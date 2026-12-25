@@ -16,6 +16,13 @@ def current_prices(soup):
         raw=node.get("content")
         if raw and re.fullmatch(r"\d+(?:[.,]\d+)?",raw): values.add(float(raw.replace(",",".")))
         else: values.update(prices(node.get_text(" ",strip=True)))
+    if not values:
+        for node in soup.select("p.webshop-layout-pszl8z > span.webshop-layout-1070vyg, p.webshop-layout-dm6iwq > span.webshop-layout-1070vyg"):
+            raw=node.get_text(" ",strip=True)
+            m=re.fullmatch(r"€\s*(\d[\d .\u202f]*)(?:\s*,\s*(-|\d{2}))?",raw)
+            if m:
+                whole=re.sub(r"\D","",m.group(1))
+                values.add(float(whole+"."+ (m.group(2) if m.group(2) and m.group(2)!="-" else "00")))
     return values
 def links(soup, base, pattern):
     return {urllib.parse.urljoin(base,a["href"]) for a in soup.select("a[href]") if re.search(pattern,a["href"]) and urllib.parse.urlparse(urllib.parse.urljoin(base,a["href"])).hostname=="www.coolblue.be"}
