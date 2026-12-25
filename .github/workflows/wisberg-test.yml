@@ -18,6 +18,10 @@ jobs:
               with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0','Accept-Language':'fr-BE,fr;q=0.9'}),timeout=25) as r:
                   soup=BeautifulSoup(r.read(),'html.parser')
                   print('PAGE',url,'HTTP',r.status)
+              for b in soup.select("button, [role=button], input[type=submit], a[href]"):
+                  label=" ".join([b.get_text(" ",strip=True),str(b.get("aria-label","")),str(b.get("title","")),str(b.get("data-testid",""))])
+                  if re.search(r"panier|achat|command|basket|cart|stock|livraison|winkelwagen|add.to",label,re.I):
+                      print("BUY",repr(label[:200]),str(b)[:800])
               count=0
               for node in soup.find_all(string=re.compile(r'€|,-|ajouter au panier|dans le panier',re.I)):
                   if node.parent.name in ('script','style'): continue
