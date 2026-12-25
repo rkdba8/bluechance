@@ -235,6 +235,16 @@ function sendTelegramMessage(text) {
   });
 }
 
+function logPrices(html, label) {
+  const values = new Set();
+  for (const tag of html.match(/<[^>]+>/g) || []) {
+    if (!/itemprop=["']price["']/i.test(tag)) continue;
+    const match = tag.match(/content=["'](\d+(?:[.,]\d+)?)["']/i);
+    if (match) values.add(match[1]);
+  }
+  console.log(label + ': ' + (values.size ? [...values].join(' / ') + ' EUR (prix structurés détectés)' : 'prix non détecté'));
+}
+
 async function run() {
   console.log(`🔎 Vérification : ${PRODUCT_NAME}`);
   console.log(`URL : ${PRODUCT_URL}`);
@@ -252,6 +262,7 @@ async function run() {
     );
   }
 
+  logPrices(productResponse.body, 'Prix neuf');
   const secondChanceUrls =
     extractSecondChanceUrls(
       productResponse.body,
@@ -290,9 +301,11 @@ async function run() {
     );
 
     if (scResponse.statusCode !== 200) {
+      console.warn('Inspection impossible : disponibilité inconnue');
       continue;
     }
 
+    logPrices(scResponse.body, 'Prix Deuxième Chance');
     const state =
       inspectLikeNew(scResponse.body);
 
@@ -332,7 +345,7 @@ async function run() {
   }
 
   console.log(
-    '❌ Deuxième Chance détectée, mais aucun "Non abimé" disponible.'
+    'Fin : aucune option Non abimé disponible confirmée (voir diagnostics ci-dessus).'
   );
 }
 
