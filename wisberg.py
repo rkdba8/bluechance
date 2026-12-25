@@ -30,14 +30,29 @@ products=links(listing,URL,r"/fr/produit/\d+/[^?#]*wisberg")
 print("Wisberg product links:",len(products))
 if not all(os.environ.get(k) for k in ("TELEGRAM_TOKEN","TELEGRAM_CHAT_ID")): raise RuntimeError("Missing Telegram secrets")
 if not products: raise RuntimeError("No Wisberg product links found; inspect listing structure")
+# Listing prices are diagnostic only: last full purchase price before monthly financing.
+for card in listing.select(".product-card-price-group-slice"):
+    label=card.get_text(" ",strip=True)
+    full=re.findall(r"€\s*(\d[\d .\u202f]*)\s*,-",label.split(" par mois")[0])
+    print("Prix catalogue:",label.split("€")[0].strip(),full[-1].strip()+" EUR" if full else "non détecté")
 for product in sorted(products):
     page=fetch(product)
     title=page.h1.get_text(" ",strip=True) if page.h1 else ""
     if not re.search("wisberg",title,re.I):
         print("WARNING: unexpected product title",repr(title),product)
         continue
-    print(title,"— prix neuf candidats:",sorted(current_prices(page)) or "non détecté")
+    print(title,"— voir prix catalogue ci-dessus")
     offers=links(page,product,r"/fr/(?:produit-deuxieme-chance/\d+|deuxieme-chance-produit/\d+/\d+)")
+    product_id=re.search(r"/fr/produit/(\d+)",product).group(1)
+    overview=urllib.parse.urljoin(product,"/fr/deuxieme-chance-produit/"+product_id)
+    if any(urllib.parse.urlparse(a["href"]).path.rstrip("/")=="/fr/deuxieme-chance-produit/"+product_id for source in (listing,page) for a in source.select("a[href]")):
+        print("Page Deuxième Chance détectée:",overview)
+        overview_page=fetch(overview)
+        found=links(overview_page,overview,r"/fr/(?:produit-deuxieme-chance/\d+|deuxieme-chance-produit/\d+/\d+)")
+        print("Liens offres individuelles sur page Deuxième Chance:",len(found))
+        offers.update(found)
+        if not found:
+            print("WARNING: page Deuxième Chance sans lien individuel reconnu; disponibilité non confirmée")
     # Also detect offer paths embedded in page JSON, as in the existing Dyson tracker.
     for path in re.findall(r"/fr/(?:produit-deuxieme-chance/\d+|deuxieme-chance-produit/\d+/\d+)", str(page).replace("\\/","/")):
         offers.add(urllib.parse.urljoin(product,path))
