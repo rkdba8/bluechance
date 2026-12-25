@@ -13,11 +13,19 @@ jobs:
           python - <<'PY'
           import urllib.request,re
           from bs4 import BeautifulSoup
-          urls=['https://www.coolblue.be/fr/machines-a-laver/capacite-de-lavage-de-9-kg/merk:wisberg?trier=prix-les-moins-chers','https://www.coolblue.be/fr/produit/955010/wisberg-wbwm1400a9awnb-smartdose.html','https://www.coolblue.be/fr/produit/968429/dyson-airwrap-co-anda-2x-straight-wavy-limited-edition-amber-silk.html']
+          urls=['https://www.coolblue.be/fr/deuxieme-chance-produit/955010/3156213','https://www.coolblue.be/fr/deuxieme-chance-produit/964608/3062731','https://www.coolblue.be/fr/produit/968429/dyson-airwrap-co-anda-2x-straight-wavy-limited-edition-amber-silk.html']
           for url in urls:
               with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0','Accept-Language':'fr-BE,fr;q=0.9'}),timeout=25) as r:
                   soup=BeautifulSoup(r.read(),'html.parser')
                   print('PAGE',url,'HTTP',r.status)
+              count=0
+              for node in soup.find_all(string=re.compile(r'€|,-|ajouter au panier|dans le panier',re.I)):
+                  if node.parent.name in ('script','style'): continue
+                  if len(str(node))>100: continue
+                  p=node.parent
+                  print('TEXT',repr(str(node)),str(p)[:350], 'PARENT',str(p.parent)[:450])
+                  count+=1
+                  if count>=45: break
               count=0
               for node in soup.find_all(['span','div','meta','a','button']):
                   attrs=' '.join(str(node.get(k,'')) for k in ['class','data-testid','itemprop','href','aria-label'])
