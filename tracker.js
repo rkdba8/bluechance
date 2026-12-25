@@ -242,6 +242,13 @@ function logPrices(html, label) {
     const match = tag.match(/content=["'](\d+(?:[.,]\d+)?)["']/i);
     if (match) values.add(match[1]);
   }
+  if (!values.size) {
+    for (const match of html.matchAll(/<p\b[^>]*class=["'][^"']*webshop-layout-(?:pszl8z|dm6iwq)[^"']*["'][^>]*>([\s\S]*?)<\/p>/gi)) {
+      const plain = match[1].replace(/<[^>]*>/g, '').trim();
+      const price = plain.match(/^€\s*(\d+(?:[.,]\d{2})?)(?:,-)?$/);
+      if (price) values.add(price[1]);
+    }
+  }
   console.log(label + ': ' + (values.size ? [...values].join(' / ') + ' EUR (prix structurés détectés)' : 'prix non détecté'));
 }
 
