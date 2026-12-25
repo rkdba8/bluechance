@@ -1,18 +1,30 @@
-name: Wisberg connectivity test
+name: Coolblue markup diagnostic
 on:
+  workflow_dispatch:
   push:
     paths:
       - '.github/workflows/wisberg-test.yml'
-  workflow_dispatch:
-permissions:
-  contents: read
 jobs:
-  test:
+  inspect:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
     steps:
-      - name: Check Coolblue HTTP response
-        run: |
-          curl --silent --show-error --location --max-time 25 --output /tmp/coolblue.html --write-out 'HTTP %{http_code}\n' 'https://www.coolblue.be/fr/machines-a-laver/capacite-de-lavage-de-9-kg/merk:wisberg?trier=prix-les-moins-chers'
-          wc -c /tmp/coolblue.html
-          grep -oi 'deuxi.me chance' /tmp/coolblue.html | wc -l || true
+      - run: pip install beautifulsoup4
+      - run: |
+          python - <<'PY'
+          import urllib.request,re
+          from bs4 import BeautifulSoup
+          urls=['https://www.coolblue.be/fr/machines-a-laver/capacite-de-lavage-de-9-kg/merk:wisberg?trier=prix-les-moins-chers','https://www.coolblue.be/fr/produit/955010/wisberg-wbwm1400a9awnb-smartdose.html','https://www.coolblue.be/fr/produit/968429/dyson-airwrap-co-anda-2x-straight-wavy-limited-edition-amber-silk.html']
+          for url in urls:
+              with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0','Accept-Language':'fr-BE,fr;q=0.9'}),timeout=25) as r:
+                  soup=BeautifulSoup(r.read(),'html.parser')
+                  print('PAGE',url,'HTTP',r.status)
+              count=0
+              for node in soup.find_all(['span','div','meta','a','button']):
+                  attrs=' '.join(str(node.get(k,'')) for k in ['class','data-testid','itemprop','href','aria-label'])
+                  if re.search(r'price|prix|deuxieme-chance|second.chance',attrs,re.I):
+                      val=node.get_text(' ',strip=True)
+                      if len(val)>160: continue
+                      print(node.name,attrs[:250],repr(val),str(node.get('content',''))[:100])
+                      count+=1
+                      if count>=65: break
+          PY
