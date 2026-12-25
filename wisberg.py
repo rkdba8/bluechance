@@ -18,12 +18,16 @@ seen=set(json.loads(STATE.read_text())) if STATE.exists() else set()
 listing=fetch(URL)
 products=links(listing,URL,r"/fr/produit/\d+/[^?#]*wisberg")
 print("Wisberg product links:",len(products))
+if not all(os.environ.get(k) for k in ("TELEGRAM_TOKEN","TELEGRAM_CHAT_ID")): raise RuntimeError("Missing Telegram secrets")
 if not products: raise RuntimeError("No Wisberg product links found; inspect listing structure")
 for product in sorted(products):
     page=fetch(product)
     title=page.h1.get_text(" ",strip=True) if page.h1 else ""
     if not re.search("wisberg",title,re.I): continue
     offers=links(page,product,r"/fr/(?:produit-deuxieme-chance/\d+|deuxieme-chance-produit/\d+/\d+)")
+    # Also detect offer paths embedded in page JSON, as in the existing Dyson tracker.
+    for path in re.findall(r"/fr/(?:produit-deuxieme-chance/\d+|deuxieme-chance-produit/\d+/\d+)", str(page).replace("\\/","/")):
+        offers.add(urllib.parse.urljoin(product,path))
     print(title,"second chance links:",len(offers))
     for offer in sorted(offers):
         detail=fetch(offer)
@@ -35,7 +39,9 @@ for product in sorted(products):
             if raw and re.fullmatch(r"\d+(?:[.,]\d+)?",raw): values.add(float(raw.replace(",",".")))
             else: values.update(prices(node.get_text(" ",strip=True)))
         print("Offer",offer,"current price candidates",sorted(values))
-        if len(values)!=1: continue
+        if len(values)!=1:
+            print("WARNING: ambiguous or missing offer price; no alert sent")
+            continue
         price=next(iter(values))
         if price>325 or price<=0: continue
         if not any(re.search(r"ajouter au panier|dans le panier|commander",b.get_text(" ",strip=True),re.I) and not b.has_attr("disabled") and b.get("aria-disabled")!="true" for b in detail.select("button")): continue
