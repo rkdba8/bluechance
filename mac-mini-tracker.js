@@ -75,14 +75,38 @@ function condition(html) {
 function confirmedOffer(html, url) {
   const text = plain(html);
   if (!/Mac mini/i.test(text) || !/\bM6\b/i.test(text) ||
-      !/(16\s*(?:Go|GB)|16GB)/i.test(text) ||
-      !/(256\s*(?:Go|GB)|256GB)/i.test(text)) return null;
-  const {undamaged, damaged} = condition(html);
-  const buyable = /<button\b(?=[^>]*>)(?![^>]*\bdisabled\b)[^>]*>[\s\S]{0,800}?(?:Dans mon panier|Ajouter au panier|Add to cart|In winkelwagen)/i.test(html);
-  if (!buyable || (!undamaged && !damaged)) return null;
-  // Do not infer price from unscoped catalogue or financing price.
+      !/16\s*(?:Go|GB)/i.test(text) || !/256\s*(?:Go|GB)/i.test(text)) return null;
+
+  // A stock option needs a distinct, identifiable selection. Never infer both
+  // conditions from controls shown in an overview, nor use the new-product cart.
+  const inputs = html.match(/<input\b[^>]*>/gi) || [];
+  const selected = inputs.filter(tag => /\bchecked(?:\s|=|>)/i.test(tag));
+  const eligible = selected.filter(tag => !/\bdisabled(?:\s|=|>)/i.test(tag) &&
+      !/\baria-disabled\s*=\s*["']true/i.test(tag));
+  let undamaged = eligible.some(tag => /value=["']likeNew["']|aria-label=["'](?:Non abimé|Non abîmé|Non endommagé|Undamaged)["']/i.test(tag));
+  let damaged = eligible.some(tag => /value=["'](?:damaged|visiblyDamaged)["']|aria-label=["'](?:Endommagé|Visiblement endommagé|Damaged)["']/i.test(tag));
+  // On individual offer URLs, use a displayed condition only when the page
+  // contains precisely one condition, not multiple selectable variants.
+  if (!undamaged && !damaged && /\/fr\/(?:produit-deuxieme-chance\/\d+|deuxieme-chance-produit\/985432\/\d+)/.test(url)) {
+    const choices = condition(html);
+    if (choices.undamaged !== choices.damaged) {
+      undamaged = choices.undamaged;
+      damaged = choices.damaged;
+    }
+  }
+  if (undamaged === damaged) return null;
+
+  const buttons = html.match(/<button\b[^>]*>[\s\S]*?<\/button>/gi) || [];
+  const buyable = buttons.some(tag =>
+    !/<button\b[^>]*\bdisabled(?:\s|=|>)/i.test(tag) &&
+    !/<button\b[^>]*\baria-disabled=["']true/i.test(tag) &&
+    /(?:Dans mon panier|Ajouter au panier|Add to cart|In winkelwagen)/i.test(plain(tag)));
+  if (!buyable) return null;
+
+  // An exact unique structured price is required: catalog or financing prices
+  // are not usable for a second-chance alert.
   const explicit = [...html.matchAll(/itemprop=["']price["'][^>]*content=["'](\d+(?:[.,]\d{1,2})?)["']|content=["'](\d+(?:[.,]\d{1,2})?)["'][^>]*itemprop=["']price["']/gi)]
-    .map(x=>Number((x[1]||x[2]).replace(',','.')));
+    .map(x => Number((x[1] || x[2]).replace(',','.')));
   const prices = [...new Set(explicit.filter(x=>x>0))];
   if (prices.length !== 1) return null;
   return {url, price:prices[0], undamaged, damaged};
