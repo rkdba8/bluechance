@@ -64,7 +64,7 @@ function condition(html) {
   let undamaged = false;
   let damaged = false;
   for (const tag of parts) {
-    const disabled = /\bdisabled\b|\baria-disabled\s*=\s*["']true/i.test(tag);
+    const disabled = /(?:^|\s)disabled(?:\s|=|>)|\baria-disabled\s*=\s*["']true/i.test(tag);
     if (disabled) continue;
     if (/value=["']likeNew["']|aria-label=["'](?:Non abimé|Non abîmé|Non endommagé|Undamaged)["']/i.test(tag)) undamaged = true;
     if (/value=["'](?:damaged|visiblyDamaged)["']|aria-label=["'](?:Endommagé|Visiblement endommagé|Damaged)["']/i.test(tag)) damaged = true;
@@ -81,7 +81,7 @@ function confirmedOffer(html, url) {
   // conditions from controls shown in an overview, nor use the new-product cart.
   const inputs = html.match(/<input\b[^>]*>/gi) || [];
   const selected = inputs.filter(tag => /\bchecked(?:\s|=|>)/i.test(tag));
-  const eligible = selected.filter(tag => !/\bdisabled(?:\s|=|>)/i.test(tag) &&
+  const eligible = selected.filter(tag => !/(?:^|\s)disabled(?:\s|=|>)/i.test(tag) &&
       !/\baria-disabled\s*=\s*["']true/i.test(tag));
   let undamaged = eligible.some(tag => /value=["']likeNew["']|aria-label=["'](?:Non abimé|Non abîmé|Non endommagé|Undamaged)["']/i.test(tag));
   let damaged = eligible.some(tag => /value=["'](?:damaged|visiblyDamaged)["']|aria-label=["'](?:Endommagé|Visiblement endommagé|Damaged)["']/i.test(tag));
@@ -175,4 +175,5 @@ async function main() {
   if (!sorted.length) console.log('No confirmed purchasable second-chance offer.');
   if (DEBUG) console.log('Offer candidates:',unique.length,'verified:',sorted.length);
 }
-main().catch(e=>{ console.error(e); process.exitCode=1; });
+if (require.main === module) main().catch(e=>{ console.error(e); process.exitCode=1; });
+module.exports = {extractOffers, condition, confirmedOffer};
