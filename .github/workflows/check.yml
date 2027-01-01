@@ -1,33 +1,51 @@
 name: Coolblue Deuxième Chance Tracker
-
 on:
   schedule:
-    # Toutes les 5 minutes, en évitant exactement le début de l'heure
-    - cron: '2-59/5 * * * *'
-
+    - cron: '1-59/5 * * * *'
+  push:
+    branches: [main]
+    paths:
+      - 'tracker.js'
+      - 'coolblue-utils.js'
+      - '.github/workflows/check.yml'
   workflow_dispatch:
-
+permissions:
+  contents: write
+concurrency:
+  group: coolblue-dyson-tracker
+  cancel-in-progress: false
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
-
-    concurrency:
-      group: coolblue-dyson-tracker
-      cancel-in-progress: true
-
+    timeout-minutes: 5
     steps:
-      - name: Checkout du code
-        uses: actions/checkout@v4
-
-      - name: Configuration de Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
         with:
           node-version: '22'
-
-      - name: Vérifier Coolblue
+      - run: node --check tracker.js
+      - name: Monitor Dyson
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          DEBUG: 'true'
+          DRY_RUN: ${{ github.event_name == 'push' }}
         run: node tracker.js
+      - name: Persist alert history
+        if: always() && github.event_name != 'push'
+        run: |
+          FILE='dyson-seen.json'
+          [ -f "$FILE" ] || exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$FILE"
+          git diff --cached --quiet && exit 0
+          git commit -m "Update Dyson alert history"
+          for attempt in 1 2 3; do
+            git pull --rebase origin main && git push origin HEAD:main && exit 0
+            git rebase --abort 2>/dev/null || true
+            sleep $((attempt * 2))
+          done
+          exit 1

@@ -2,11 +2,14 @@ import os, re, json, pathlib, urllib.request, urllib.parse
 from bs4 import BeautifulSoup
 URL = "https://www.coolblue.be/fr/machines-a-laver/capacite-de-lavage-de-9-kg/merk:wisberg?trier=prix-les-moins-chers"
 STATE = pathlib.Path("wisberg-seen.json")
+DRY_RUN = os.environ.get('DRY_RUN') == 'true'
 def fetch(url):
     with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent":"Mozilla/5.0","Accept-Language":"fr-BE,fr;q=0.9"}), timeout=25) as r:
         body=r.read()
         print(f"HTTP {r.status} — {len(body)} octets — {url}")
-        return BeautifulSoup(body, "html.parser")
+        soup=BeautifulSoup(body, "html.parser")
+        soup.source_url=r.geturl()
+        return soup
 def prices(text):
     return [float(x.replace(" ","").replace("\u202f","").replace(",",".")) for x in re.findall(r"(?:€\s*)?(\d{2,4}(?:[,.]\d{2})?)\s*(?:€|,-|,–)", text)]
 def current_prices(soup):
@@ -35,7 +38,7 @@ seen=set(json.loads(STATE.read_text())) if STATE.exists() else set()
 listing=fetch(URL)
 products=links(listing,URL,r"/fr/produit/\d+/[^?#]*wisberg")
 print("Wisberg product links:",len(products))
-if not all(os.environ.get(k) for k in ("TELEGRAM_TOKEN","TELEGRAM_CHAT_ID")): raise RuntimeError("Missing Telegram secrets")
+if not DRY_RUN and not all(os.environ.get(k) for k in ("TELEGRAM_TOKEN","TELEGRAM_CHAT_ID")): raise RuntimeError("Missing Telegram secrets")
 if not products: raise RuntimeError("No Wisberg product links found; inspect listing structure")
 # Listing prices are diagnostic only: last full purchase price before monthly financing.
 for card in listing.select(".product-card-price-group-slice"):
@@ -66,6 +69,14 @@ for product in sorted(products):
     print(title,"second chance links:",len(offers))
     for offer in sorted(offers):
         detail=fetch(offer)
+        final=urllib.parse.urlparse(detail.source_url)
+        if final.hostname!="www.coolblue.be" or not re.fullmatch(r"/fr/deuxieme-chance-produit/"+product_id+r"/\d+/?",final.path):
+            print("WARNING: offer redirected outside exact product; no alert")
+            continue
+        detail_title=detail.h1.get_text(" ",strip=True) if detail.h1 else ""
+        if not detail_title or not re.search("wisberg",detail_title,re.I):
+            print("WARNING: unexpected offer title; no alert")
+            continue
         # Only accept a single unambiguous price from explicit current-price markup.
         values=current_prices(detail)
         print("Offer",offer,"current price candidates",sorted(values))
@@ -80,7 +91,11 @@ for product in sorted(products):
         if key in seen:
             print("Déjà notifié")
             continue
-        send(f"🧺 Wisberg 9 kg — Deuxième Chance\n{title}\n{price:.2f} €\n{offer}")
+        message=f"🧺 Wisberg 9 kg — Deuxième Chance\n{title}\n{price:.2f} €\n{offer}"
+        if DRY_RUN:
+            print("[DRY RUN]",message)
+            continue
+        send(message)
         print("Telegram envoyé")
         seen.add(key)
         STATE.write_text(json.dumps(sorted(seen)))

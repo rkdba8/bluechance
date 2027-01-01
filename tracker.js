@@ -1,4 +1,8 @@
 const https = require('https');
+const fs = require('node:fs');
+const {currentPrice, isOfferUrl} = require('./coolblue-utils');
+const STATE = 'dyson-seen.json';
+const DRY_RUN = process.env.DRY_RUN === 'true';
 
 const PRODUCT_NAME =
   'Dyson Airwrap Co-anda 2x Straight + Wavy Limited Edition Amber Silk';
@@ -39,10 +43,9 @@ function fetchPage(url, redirectsLeft = 5) {
             return;
           }
 
-          const nextUrl = new URL(
-            res.headers.location,
-            url
-          ).toString();
+          const nextUrl = new URL(res.headers.location, url);
+          if (nextUrl.hostname !== 'www.coolblue.be' || nextUrl.protocol !== 'https:') return reject(new Error('Unexpected redirect'));
+
 
           console.log(
             `Redirection (${res.statusCode}) vers : ${nextUrl}`
@@ -145,7 +148,7 @@ function inspectLikeNew(html) {
   const candidates = inputTags.filter(
     tag =>
       /value=["']likeNew["']/i.test(tag) ||
-      /aria-label=["']Non abim(?:é|e|&eacute;)["']/i.test(tag)
+      /aria-label=["'](?:Non ab[iî]m(?:é|e|&eacute;)|Non endommagé)["']/i.test(tag)
   );
 
   if (candidates.length === 0) {
@@ -158,7 +161,7 @@ function inspectLikeNew(html) {
 
   const enabled = candidates.filter(
     tag =>
-      !/\bdisabled(?:\s*=|\s|>)/i.test(tag)
+      !/\sdisabled(?:\s*=|\s|\/?>)|\saria-disabled\s*=\s*["']true/i.test(tag)
   );
 
   return {
@@ -253,6 +256,8 @@ function logPrices(html, label) {
 }
 
 async function run() {
+  if (!DRY_RUN && (!TELEGRAM_TOKEN || !TELEGRAM_CHAT_ID)) throw new Error('Missing Telegram configuration');
+  const seen = new Set(fs.existsSync(STATE) ? JSON.parse(fs.readFileSync(STATE,'utf8')) : []);
   console.log(`🔎 Vérification : ${PRODUCT_NAME}`);
   console.log(`URL : ${PRODUCT_URL}`);
 
@@ -276,6 +281,12 @@ async function run() {
       PRODUCT_URL
     );
 
+  const overview = 'https://www.coolblue.be/fr/deuxieme-chance-produit/968429';
+  if (productResponse.body.includes('/fr/deuxieme-chance-produit/968429')) {
+    const page = await fetchPage(overview);
+    if (page.statusCode !== 200 && page.statusCode !== 404) throw new Error('Overview HTTP '+page.statusCode);
+    if (page.statusCode === 200) secondChanceUrls.push(...extractSecondChanceUrls(page.body, overview));
+  }
   if (DEBUG) {
     console.log(
       'Liens Deuxième Chance trouvés :',
@@ -294,10 +305,14 @@ async function run() {
     `✅ ${secondChanceUrls.length} lien(s) Deuxième Chance trouvé(s).`
   );
 
-  for (const url of secondChanceUrls) {
+  let errors = 0;
+  for (const url of new Set(secondChanceUrls)) {
+    if (new URL(url).hostname !== 'www.coolblue.be') continue;
+    if (url.includes('/deuxieme-chance-produit/') && !isOfferUrl(url,'968429')) continue;
     console.log(`Inspection : ${url}`);
 
-    const scResponse = await fetchPage(url);
+    let scResponse;
+    try { scResponse = await fetchPage(url); } catch (e) { errors++; console.warn(e.message); continue; }
 
     console.log(
       `HTTP Deuxième Chance : ${scResponse.statusCode}`
@@ -308,10 +323,16 @@ async function run() {
     );
 
     if (scResponse.statusCode !== 200) {
+      if (![404,410].includes(scResponse.statusCode)) errors++;
       console.warn('Inspection impossible : disponibilité inconnue');
       continue;
     }
 
+    if (!isOfferUrl(scResponse.finalUrl,'968429')) continue;
+    const heading = scResponse.body.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i);
+    if (!heading || !/Dyson[\s\S]*?Airwrap/i.test(heading[1])) continue;
+    const buttons = scResponse.body.match(/<button\b[^>]*>[\s\S]*?<\/button>/gi) || [];
+    if (!buttons.some(b=>!/<button\b[^>]*\s(?:disabled(?:\s|=|\/?>)|aria-disabled\s*=\s*["']true)/i.test(b) && /Dans mon panier|Ajouter au panier/i.test(b.replace(/<[^>]*>/g,' ')))) continue;
     logPrices(scResponse.body, 'Prix Deuxième Chance');
     const state =
       inspectLikeNew(scResponse.body);
@@ -341,19 +362,23 @@ async function run() {
       '🎉🎉🎉 NON ABIMÉ DISPONIBLE !'
     );
 
-    await sendTelegramMessage(
-      `🎉 DYSON AIRWRAP NON ABIMÉ DISPONIBLE !\n\n` +
-      `${PRODUCT_NAME}\n\n` +
-      `🔗 ${scResponse.finalUrl}\n\n` +
-      `⚡ Ouvre le lien immédiatement !`
-    );
-
-    return;
+    const price = currentPrice(scResponse.body);
+    const final = new URL(scResponse.finalUrl);
+    const canonical = final.origin + final.pathname.replace(/\/$/,'');
+    const key = canonical + ':' + (price ?? 'unknown');
+    if (seen.has(key)) continue;
+    const message = '🎉 DYSON AIRWRAP NON ABIMÉ DISPONIBLE !\n\n' + PRODUCT_NAME +
+      '\nPrix : '+(price === null ? 'à vérifier' : price.toFixed(2)+' €')+'\n'+canonical;
+    if (DRY_RUN) console.log('[DRY RUN]',message);
+    else {
+      await sendTelegramMessage(message);
+      seen.add(key);
+      fs.writeFileSync(STATE,JSON.stringify([...seen].sort())+'\n');
+    }
   }
 
-  console.log(
-    'Fin : aucune option Non abimé disponible confirmée (voir diagnostics ci-dessus).'
-  );
+  if (errors) throw new Error('Incomplete stock check: '+errors+' failed candidate(s)');
+  console.log('Fin du contrôle Dyson.');
 }
 
 run().catch(error => {
